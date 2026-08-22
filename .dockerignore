@@ -1,0 +1,17 @@
+.git
+.git/**
+.claude
+.claude/**
+*.jsonl
+*.log
+*.zip
+evidence/
+outputs/
+node_modules/
+dist/
+bin/
+tmp/
+staging/
+runner/
+.verification-cache/
+index-data/
