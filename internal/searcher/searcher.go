@@ -91,7 +91,7 @@ func (s *Searcher) collect(reader *segment.Reader, termID uint32, segGen int64) 
 			continue
 		}
 		for _, ref := range list.Refs {
-			if s.deleted(ref.DocID, segGen) {
+			if s.deleted(ref.DocID) {
 				continue
 			}
 			hits = append(hits, model.Hit{
@@ -106,11 +106,11 @@ func (s *Searcher) collect(reader *segment.Reader, termID uint32, segGen int64) 
 	return hits
 }
 
-// deleted reports whether a document was tombstoned for the given segment
-// generation.
-func (s *Searcher) deleted(docID model.DocID, segGen int64) bool {
-	if gen, ok := s.tombstones.Generation(string(docID)); ok {
-		return segGen >= gen
-	}
-	return false
+// deleted reports whether a document was tombstoned. A deletion is global:
+// once a document id is marked it must be filtered from every segment,
+// regardless of the generation the deletion was recorded against. Bounding the
+// filter by segment generation let a deleted document resurface from older
+// segments when a newer segment held the same id.
+func (s *Searcher) deleted(docID model.DocID) bool {
+	return s.tombstones.IsDeleted(string(docID))
 }
