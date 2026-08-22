@@ -33,11 +33,24 @@ func (p *Pipeline) Submit(ctx context.Context, generation int64, docs []*model.D
 	}
 	var fingerprint uint64
 	for _, doc := range docs {
+		// Stop the moment the batch is cancelled so a half-written segment
+		// is never sealed, let alone published.
+		if err := ctx.Err(); err != nil {
+			_ = p.ix.Discard()
+			return 0, err
+		}
 		if err := p.ix.Add(doc); err != nil {
 			_ = p.ix.Discard()
 			return 0, err
 		}
 		fingerprint += doc.Fingerprint()
+	}
+	// Re-check after the loop: a cancellation that arrived on the final
+	// document (or just after) must still keep the partial segment out of
+	// the catalog.
+	if err := ctx.Err(); err != nil {
+		_ = p.ix.Discard()
+		return 0, err
 	}
 	meta, seg, err := p.ix.Seal()
 	if err != nil {
