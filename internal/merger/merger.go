@@ -33,7 +33,8 @@ func New(store *segment.Store, cat *catalog.Catalog, ix *indexer.Indexer, tombst
 }
 
 // Merge folds all currently visible segments into one new segment. In-flight
-// writes buffered in the indexer are drained so they are never lost.
+// writes buffered in the indexer are drained into the new segment before it is
+// sealed, so documents written while the merge was running are never lost.
 func (m *Merger) Merge(ctx context.Context) (*model.Segment, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -43,6 +44,13 @@ func (m *Merger) Merge(ctx context.Context) (*model.Segment, error) {
 	if len(sources) < 2 {
 		return nil, ErrNothingToMerge
 	}
+	// Drain in-flight writes buffered in the open segment before building the
+	// merged segment. The snapshot taken above does not include these writes,
+	// so they must be folded in explicitly; otherwise the documents written
+	// while the merge runs would vanish from the merged output. The open
+	// segment is reset so the indexer starts a fresh segment afterwards.
+	inFlightPostings, inFlightDocs, openID, hasOpen := m.ix.ConsumeOpen()
+
 	outGen := m.cat.NextGeneration()
 	outID := fmt.Sprintf("seg-%06d", outGen)
 	tmpID := outID + "-tmp"
@@ -70,8 +78,15 @@ func (m *Merger) Merge(ctx context.Context) (*model.Segment, error) {
 		}
 		_ = reader.Close()
 	}
-	// The open segment is retired without draining its buffered writes.
-	if _, _, openID, hasOpen := m.ix.ConsumeOpen(); hasOpen {
+	// Fold the drained in-flight writes into the merged segment so they
+	// survive the compaction.
+	for _, list := range inFlightPostings {
+		writer.AddPosting(list)
+	}
+	for docID, fields := range inFlightDocs {
+		writer.AddDoc(docID, fields)
+	}
+	if hasOpen {
 		_ = m.store.Remove(openID)
 	}
 	meta := model.SegmentMeta{ID: outID, Generation: outGen}

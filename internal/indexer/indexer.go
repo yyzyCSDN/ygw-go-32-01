@@ -125,16 +125,17 @@ func (ix *Indexer) Seal(ctx context.Context) (model.SegmentMeta, *model.Segment,
 
 // ConsumeOpen drains the postings and documents buffered in the open segment
 // and resets the open state. The merger uses it so in-flight writes survive a
-// compaction; the returned id identifies the now-empty open segment that the
-// caller should remove.
+// compaction: the returned postings and documents are folded into the merged
+// segment, and the returned id identifies the now-empty open segment that the
+// caller should remove. When there is no open segment nothing is drained.
 func (ix *Indexer) ConsumeOpen() ([]model.PostingList, map[model.DocID][]model.Field, string, bool) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	if ix.writer == nil {
 		return nil, nil, "", false
 	}
-	var postings []model.PostingList
-	var docs map[model.DocID][]model.Field
+	postings := ix.writer.BufferPostings()
+	docs := ix.docFields
 	id := ix.openID
 	ix.writer = nil
 	ix.openID = ""
