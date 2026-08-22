@@ -138,17 +138,28 @@ func (s *Store) Retire(id string) {
 	}
 }
 
-// Remove marks a segment deleted. The files are removed immediately only
-// when no reader holds a reference; otherwise deletion is deferred until the
-// last reference is released, so in-flight queries never touch deleted files.
+// Remove marks a segment deleted and retires its files. The files are removed
+// immediately only when no reader holds a reference; otherwise deletion is
+// deferred until the last reference is released, so in-flight queries never
+// touch deleted files. Marking the state SegmentDeleted also blocks new
+// acquires, so only readers that already hold a reference can finish.
 func (s *Store) Remove(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seg, ok := s.segments[id]; ok {
-		seg.State = model.SegmentDeleted
+	seg, ok := s.segments[id]
+	if !ok {
+		return nil
 	}
-	delete(s.retired, id)
-	return os.RemoveAll(s.dir(id))
+	seg.State = model.SegmentDeleted
+	if seg.RefCount == 0 {
+		delete(s.retired, id)
+		s.deleteLocked(id)
+		return nil
+	}
+	// A reader is still active: keep the files on disk until the last reference
+	// is released, at which point ReleaseRef deletes them via deleteLocked.
+	s.retired[id] = true
+	return nil
 }
 
 // RemoveNow deletes a segment directory unconditionally. It must only be
